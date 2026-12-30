@@ -1,7 +1,7 @@
 """Costanti di Control per Home Assistant."""
 
 DOMAIN = "control_acquario"
-VERSIONE = "1.1.0"
+VERSIONE = "1.1.1"
 CONF_CODICE = "codice"
 CONF_URL = "url"
 CONF_CHIAVE = "chiave"
@@ -10,6 +10,8 @@ CONF_ENTITA = "entita"
 CONF_COMANDI = "comandi"
 
 INVIO_MIN_S = 5  # al massimo un invio ogni 5 secondi
+PROGRAMMA_OGNI_S = 1800  # ogni quanto si rilegge il programma delle lampade
+PROGRAMMA_RIPROVA_S = 300
 INVIO_OGNI_S = 60  # e comunque uno al minuto: se smette, Control avvisa
 RITORNO_RIPROVA_S = 60
 RITORNO_MAX_ORE = 24

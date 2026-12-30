@@ -19,7 +19,8 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.start import async_at_started
 
 from .comandi import ComandoRifiutato, Comandi
-from .const import CONF_APPARECCHI, CONF_CHIAVE, CONF_COMANDI, CONF_ENTITA, CONF_URL, INVIO_MIN_S, INVIO_OGNI_S, VERSIONE
+from .const import CONF_APPARECCHI, CONF_CHIAVE, CONF_COMANDI, CONF_ENTITA, CONF_URL, INVIO_MIN_S, INVIO_OGNI_S, PROGRAMMA_OGNI_S, PROGRAMMA_RIPROVA_S, VERSIONE
+from .lampada import ErroreLampada, trova
 from .lettura import comandabile, entita_di, leggi
 
 _LOGGER = logging.getLogger(__name__)
@@ -55,6 +56,8 @@ class Ponte:
         self._ascolto_stati: CALLBACK_TYPE | None = None
         self._in_attesa: CALLBACK_TYPE | None = None
         self._ultimo = 0.0
+        self.programmi: dict[str, tuple[dict, int]] = {}  # interruttore del programma -> (curva, lampade)
+        self._prossimo: dict[str, float] = {}
         self._filo: asyncio.Task | None = None
         self._pronto = False
         self._invio = asyncio.Lock()
@@ -119,8 +122,9 @@ class Ponte:
             return
         async with self._invio:
             self._ultimo = time.monotonic()
+            await self._leggi_programmi()
             # si manda anche una lista vuota: per Control e' il segno che la casa e' viva
-            dati = {"versione": VERSIONE, "apparecchi": leggi(self.hass, self.entita, self.comandi_si)}
+            dati = {"versione": VERSIONE, "apparecchi": leggi(self.hass, self.entita, self.comandi_si, self.programmi)}
             try:
                 async with async_get_clientsession(self.hass).post(
                     self.url + "/ha", json=dati, headers=self.testate, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=15)
@@ -129,6 +133,19 @@ class Ponte:
                         _LOGGER.warning("Control ha rifiutato i dati (%s)", r.status)
             except (aiohttp.ClientError, TimeoutError) as err:
                 _LOGGER.debug("Control non raggiungibile: %s", err)
+
+    async def _leggi_programmi(self) -> None:
+        """Gli orari delle lampade AI, presi dalla lampada: non tutte le integrazioni li passano."""
+        for eid in self.entita:
+            if not eid.startswith("switch.") or time.monotonic() < self._prossimo.get(eid, 0) or (lampada := trova(self.hass, eid)) is None:
+                continue
+            self._prossimo[eid] = time.monotonic() + PROGRAMMA_RIPROVA_S
+            try:
+                async with asyncio.timeout(20):
+                    self.programmi[eid] = await lampada.giornata()
+                self._prossimo[eid] = time.monotonic() + PROGRAMMA_OGNI_S
+            except (ErroreLampada, TimeoutError) as err:
+                _LOGGER.debug("Programma di %s non letto: %s", eid, err)
 
     # ------------------------------------------------------------ comandi da Control
     async def _ascolta(self) -> None:
@@ -162,8 +179,12 @@ class Ponte:
         try:
             await self.comandi.esegui(c)
             esito = {"n": n, "ok": True}
+            if c.get("azione") in ("salva_programma", "programma_prima"):
+                self._prossimo.pop(c.get("id"), None)  # si rilegge subito quello vero
         except ComandoRifiutato as err:
             esito = {"n": n, "ok": False, "errore": str(err)}
+            if c.get("azione") == "aggiorna":
+                self._prossimo.clear()  # la rotellina: anche gli orari, che magari ha cambiato in myAI
         await filo.send_json(esito)
         await asyncio.sleep(0.5)  # il tempo che lo stato nuovo arrivi in Home Assistant
         self.entry.async_create_background_task(self.hass, self.invia(), "control_dopo_comando")

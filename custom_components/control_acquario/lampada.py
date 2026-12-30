@@ -155,6 +155,20 @@ class Lampada:
             raise ErroreLampada("Il programma della lampada ha una forma che non conosco: non lo tocco.") from err
         return p
 
+    async def giornata(self) -> tuple[dict, int]:
+        """Il programma in percento, come lo mostra Control, e quante lampade lo seguono. Legge e basta."""
+        async with self._lucchetto:
+            tutti = await self._apparecchi()
+            p = curve(await self.programma())
+        d = tutti[0]
+        if p.keys() != d["normal"].keys():
+            raise ErroreLampada("I colori del programma non corrispondono a quelli della lampada.")
+
+        def percento(c: str, v: float) -> float:
+            return round(v / 10 if v <= 1000 else 100 + (d["hd"][c] / d["normal"][c] - 1) * (v - 1000) / 10, 1)
+
+        return {c: [[m, percento(c, v)] for m, v in (punti or [(0, 0)])] for c, punti in p.items()}, len(tutti)
+
     async def scrivi(self, punti: list[dict], salva) -> None:
         """punti: [{"m": minuto, "l": {colore: percento}}]. `salva(programma)` mette al sicuro quello di prima."""
         async with self._lucchetto:

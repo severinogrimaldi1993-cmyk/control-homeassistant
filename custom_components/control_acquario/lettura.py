@@ -99,13 +99,15 @@ def _parte(hass: HomeAssistant, entity_id: str, comandi: bool) -> dict | None:
     return p
 
 
-def leggi(hass: HomeAssistant, entita: list[str], comandi: bool) -> list[dict]:
+def leggi(hass: HomeAssistant, entita: list[str], comandi: bool, programmi: dict | None = None) -> list[dict]:
     """Gli apparecchi con le loro parti. Un'entita' senza apparecchio fa apparecchio da sola."""
     out: dict[str, dict] = {}
     for eid in entita:
         parte = _parte(hass, eid, comandi)
         if parte is None:
             continue
+        if programmi and eid in programmi:  # letto da Control direttamente dalla lampada
+            parte["curva"], parte["lampade"] = programmi[eid]
         e, d = _dispositivo(hass, eid)
         chi = d.id if d else eid
         if chi not in out:
