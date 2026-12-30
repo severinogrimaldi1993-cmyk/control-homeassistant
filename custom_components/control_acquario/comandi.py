@@ -13,11 +13,13 @@ import logging
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MINUTI_MAX, RITORNO_MAX_ORE, RITORNO_RIPROVA_S
+from .lampada import ErroreLampada, trova
 
 _LOGGER = logging.getLogger(__name__)
 ATTESA_S = 25
@@ -32,9 +34,13 @@ class Comandi:
         self.hass = hass
         self.permesso = permesso
         self.store: Store = Store(hass, 1, f"{DOMAIN}.{entry_id}.ritorni")
+        # i programmi delle lampade prima di ogni modifica: gli ultimi 5, piu' il primo in assoluto
+        self.copie: Store = Store(hass, 1, f"{DOMAIN}.{entry_id}.programmi")
         self.ritorni: dict[str, str] = {}  # entity_id -> quando riaccendere (ISO, UTC)
         self._timer: dict[str, CALLBACK_TYPE] = {}
         self._uno_alla_volta = asyncio.Lock()
+        # lampade cambiate direttamente: Home Assistant puo' ancora credere acceso il programma, quindi il primo ritorno si manda sempre
+        self._da_rimettere: set[str] = set()
 
     async def avvia(self) -> None:
         self.ritorni = await self.store.async_load() or {}
@@ -80,6 +86,10 @@ class Comandi:
             await self._servizio("select_option", eid, "select", option=c["valore"])
         elif azione == "luci":
             await self._luci(eid, c)
+        elif azione == "salva_programma":
+            await self._salva_programma(eid, c.get("punti"))
+        elif azione == "programma_prima":
+            await self._programma_prima(eid)
         else:
             raise ComandoRifiutato("Comando non conosciuto: aggiorna Control in Home Assistant.")
 
@@ -100,7 +110,13 @@ class Comandi:
             self._controlla(eid)
             if eid.split(".")[0] != "light" or isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 100:
                 raise ComandoRifiutato("Colore non valido.")
-        await self._ricorda(programma, self._minuti(c))
+        fisso = c.get("minuti") == 0  # finche' non lo rimette Severino
+        await self._ricorda(programma, MINUTI_MAX if fisso else self._minuti(c))
+        if (lampada := trova(self.hass, programma)) is not None:
+            await self._luci_dirette(lampada, programma, livelli)
+            if fisso:
+                await self._dimentica(programma)
+            return
         try:
             await self._servizio("turn_off", programma)  # col programma acceso la lampada annullerebbe il cambio
             for eid, v in livelli.items():
@@ -112,6 +128,80 @@ class Comandi:
             # a meta' non si resta: subito di nuovo il programma
             await self._ricorda(programma, 0)
             raise
+        if fisso:
+            await self._dimentica(programma)
+
+    async def _luci_dirette(self, lampada, programma: str, livelli: dict) -> None:
+        """Tutti i colori in un colpo solo, senza passare per sette comandi in fila."""
+        reg = er.async_get(self.hass)
+        colori = {}
+        for eid, v in livelli.items():
+            chiave = (reg.async_get(eid).unique_id or "").split("_", 1)[-1]
+            if not chiave.endswith("_light"):
+                raise ComandoRifiutato("Colore non valido.")
+            colori[chiave.removesuffix("_light")] = v
+        self._da_rimettere.add(programma)
+        try:
+            await lampada.colori(colori)
+        except ErroreLampada as err:
+            await self._ricorda(programma, 0)
+            raise ComandoRifiutato(str(err)) from err
+        await self._rileggi(programma)
+
+    async def _salva_programma(self, eid: str, punti) -> None:
+        lampada = self._lampada(eid)
+        if not isinstance(punti, list) or not 2 <= len(punti) <= 96:
+            raise ComandoRifiutato("Il programma deve avere da 2 a 96 punti.")
+        prima = -1
+        for p in punti:
+            m, livelli = (p.get("m"), p.get("l")) if isinstance(p, dict) else (None, None)
+            if type(m) is not int or not prima < m < 1440 or not isinstance(livelli, dict) or not livelli:
+                raise ComandoRifiutato("Gli orari del programma non sono validi.")
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 400 for v in livelli.values()):
+                raise ComandoRifiutato("Un colore del programma non è valido.")
+            prima = m
+        try:
+            await lampada.scrivi(punti, lambda p: self._copia(eid, p))
+        except ErroreLampada as err:
+            raise ComandoRifiutato(str(err)) from err
+        await self._rileggi(eid, programma=True)
+
+    async def _programma_prima(self, eid: str) -> None:
+        lampada = self._lampada(eid)
+        copie = (await self.copie.async_load() or {}).get(eid, {}).get("ultimi") or []
+        if not copie:
+            raise ComandoRifiutato("Non ho nessun programma di prima da rimettere.")
+        try:
+            await lampada.rimetti(copie[-1], lambda p: self._copia(eid, p))
+        except ErroreLampada as err:
+            raise ComandoRifiutato(str(err)) from err
+        await self._rileggi(eid, programma=True)
+
+    def _lampada(self, eid: str):
+        lampada = trova(self.hass, eid)
+        if lampada is None or eid.split(".")[0] != "switch":
+            raise ComandoRifiutato("Il programma di questa lampada non si può cambiare da qui.")
+        return lampada
+
+    async def _copia(self, eid: str, programma: dict) -> None:
+        tutte = await self.copie.async_load() or {}
+        mia = tutte.setdefault(eid, {"primo": programma, "ultimi": []})
+        mia["ultimi"] = [*mia["ultimi"], programma][-5:]
+        await self.copie.async_save(tutte)
+
+    async def _rileggi(self, eid: str, programma: bool = False) -> None:
+        """Chiede all'integrazione di rileggere la lampada. Se non riesce, ci pensa lei al prossimo giro."""
+        reg = er.async_get(self.hass)
+        try:
+            async with asyncio.timeout(10):
+                if programma and (e := reg.async_get(eid)) and e.device_id:
+                    for x in er.async_entries_for_device(reg, e.device_id):
+                        if x.domain == "button" and x.unique_id.endswith("refresh_schedule"):
+                            await self.hass.services.async_call("button", "press", {"entity_id": x.entity_id}, blocking=True)
+                            return
+                await self.hass.services.async_call("homeassistant", "update_entity", {"entity_id": eid}, blocking=True)
+        except (HomeAssistantError, ValueError, TimeoutError) as err:
+            _LOGGER.debug("Rilettura di %s non riuscita: %s", eid, err)
 
     # ------------------------------------------------------------ aiuti
     def _controlla(self, eid: str) -> None:
@@ -175,7 +265,7 @@ class Comandi:
             self._programma(eid)
             return
         stato = self.hass.states.get(eid)
-        if stato is not None and stato.state == "on":
+        if stato is not None and stato.state == "on" and eid not in self._da_rimettere:
             await self._dimentica(eid)  # e' davvero acceso: fatto
             return
         if dt_util.utcnow() - quando > timedelta(hours=RITORNO_MAX_ORE):
@@ -185,6 +275,7 @@ class Comandi:
         if stato is not None and stato.state not in ("unavailable", "unknown"):
             try:
                 await self._servizio("turn_on", eid)
+                self._da_rimettere.discard(eid)
             except ComandoRifiutato as err:
                 _LOGGER.warning("Riaccensione di %s non riuscita, riprovo: %s", eid, err)
         self._programma(eid, RITORNO_RIPROVA_S)  # tra un minuto si guarda se e' acceso davvero

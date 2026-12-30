@@ -1,7 +1,7 @@
 """Costanti di Control per Home Assistant."""
 
 DOMAIN = "control_acquario"
-VERSIONE = "1.0.0"
+VERSIONE = "1.1.0"
 CONF_CODICE = "codice"
 CONF_URL = "url"
 CONF_CHIAVE = "chiave"

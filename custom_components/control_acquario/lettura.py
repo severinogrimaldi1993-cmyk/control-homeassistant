@@ -89,7 +89,7 @@ def _parte(hass: HomeAssistant, entity_id: str, comandi: bool) -> dict | None:
         p["lampade"] = a["detected_lights"]
     if isinstance(a.get("channels"), dict):  # la curva della giornata delle lampade
         p["curva"] = {
-            str(c): [[q.get("minute"), q.get("brightness")] for q in punti[:60] if isinstance(q, dict)]
+            str(c): [[q.get("minute"), q.get("brightness")] for q in punti[:96] if isinstance(q, dict)]
             for c, punti in list(a["channels"].items())[:12]
             if isinstance(punti, list)
         }
