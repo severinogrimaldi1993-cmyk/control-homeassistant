@@ -1,0 +1,43 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Collega Control",
+        "description": "In Control apri Impostazioni, Collegamenti, Home Assistant e tocca «Crea il codice». Incollalo qui.",
+        "data": {
+          "codice": "Codice di Control"
+        }
+      },
+      "scelta": {
+        "title": "Cosa collegare",
+        "description": "Scegli le luci, le pompe e le prese dell'acquario. Riscaldatori, refrigeratori e dosatrici si possono solo leggere: i comandi restano bloccati.",
+        "data": {
+          "apparecchi": "Apparecchi da mandare a Control",
+          "entita": "Altre voci singole (facoltativo)",
+          "comandi": "Control può comandarli quando premo io"
+        }
+      }
+    },
+    "error": {
+      "codice_errato": "Il codice non è completo: copialo tutto, da https in poi.",
+      "codice_scaduto": "Questo codice non vale più: creane uno nuovo in Control.",
+      "non_raggiungibile": "Control non risponde. Controlla internet e riprova."
+    },
+    "abort": {
+      "already_configured": "Control era già collegato: ho aggiornato il codice."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Cosa collegare",
+        "description": "Scegli le luci, le pompe e le prese dell'acquario. Riscaldatori, refrigeratori e dosatrici si possono solo leggere: i comandi restano bloccati.",
+        "data": {
+          "apparecchi": "Apparecchi da mandare a Control",
+          "entita": "Altre voci singole (facoltativo)",
+          "comandi": "Control può comandarli quando premo io"
+        }
+      }
+    }
+  }
+}

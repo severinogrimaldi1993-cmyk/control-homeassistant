@@ -1,0 +1,14 @@
+{
+  "domain": "control_acquario",
+  "name": "Control",
+  "codeowners": [
+    "@severinogrimaldi1993-cmyk"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/severinogrimaldi1993-cmyk/control-homeassistant",
+  "integration_type": "service",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/severinogrimaldi1993-cmyk/control-homeassistant/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}
